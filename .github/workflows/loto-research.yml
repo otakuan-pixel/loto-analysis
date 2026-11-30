@@ -1,0 +1,44 @@
+name: 週次：傾向の検定・予想モデルの検証・人気モデル・反実仮想
+
+on:
+  schedule:
+    - cron: "17 3 * * 6"   # 土 12:17 JST
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: loto-git
+  cancel-in-progress: false
+
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      TZ: Asia/Tokyo
+    steps:
+      - uses: actions/checkout@v4
+      - name: 最新の状態に合わせる
+        run: |
+          git fetch -q origin "$GITHUB_REF_NAME"
+          git checkout -q -B "$GITHUB_REF_NAME" "origin/$GITHUB_REF_NAME"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install --quiet -r requirements.txt
+      - run: python -m pytest -q
+      - run: python -m loto fetch
+      - run: python -m loto research --sims 10000
+      - run: python -m loto predict
+      - name: コミット
+        if: always()
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data reports 2>/dev/null || true
+          if git diff --cached --quiet; then echo "変更なし"; exit 0; fi
+          git commit -q -m "週次の検証 $(date +%Y-%m-%d)"
+          for i in 1 2 3; do if git pull --rebase -q origin "$GITHUB_REF_NAME"; then git push -q origin "HEAD:$GITHUB_REF_NAME" && break; else git rebase --abort || true; fi; sleep 5; done

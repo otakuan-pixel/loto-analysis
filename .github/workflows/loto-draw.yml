@@ -1,0 +1,61 @@
+name: 抽せん後：取得・答え合わせ・次回の買い目
+
+on:
+  schedule:
+    - cron: "40 11 * * 1,4"   # 月・木 20:40 JST（ロト6）
+    - cron: "40 14 * * 1,4"   # 月・木 23:40 JST（当せん金の公表が遅れたときの取り直し）
+    - cron: "40 11 * * 5"     # 金 20:40 JST（ロト7）
+    - cron: "40 14 * * 5"     # 金 23:40 JST
+  workflow_dispatch:
+    inputs:
+      game:
+        description: "loto6 / loto7 / all"
+        default: "all"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: loto-git
+  cancel-in-progress: false
+
+jobs:
+  draw:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      TZ: Asia/Tokyo
+    steps:
+      - uses: actions/checkout@v4
+      - name: 最新の状態に合わせる
+        run: |
+          git fetch -q origin "$GITHUB_REF_NAME"
+          git checkout -q -B "$GITHUB_REF_NAME" "origin/$GITHUB_REF_NAME"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install --quiet -r requirements.txt
+      - name: 対象のゲーム
+        id: g
+        run: |
+          G="${{ inputs.game }}"
+          if [ -z "$G" ]; then
+            if [ "$(date +%u)" = "5" ]; then G=loto7; else G=loto6; fi
+          fi
+          echo "game=$G" >> "$GITHUB_OUTPUT"
+      - name: 当選番号・当せん金を取得
+        run: python -m loto fetch --game ${{ steps.g.outputs.game }}
+      - name: 答え合わせ
+        run: python -m loto settle --game ${{ steps.g.outputs.game }}
+      - name: 次の回の買い目
+        run: python -m loto predict --game ${{ steps.g.outputs.game }}
+      - name: コミット
+        if: always()
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data reports 2>/dev/null || true
+          if git diff --cached --quiet; then echo "変更なし"; exit 0; fi
+          git commit -q -m "抽せん結果と次回の買い目 ${{ steps.g.outputs.game }} $(date +%Y-%m-%dT%H:%M)"
+          for i in 1 2 3; do if git pull --rebase -q origin "$GITHUB_REF_NAME"; then git push -q origin "HEAD:$GITHUB_REF_NAME" && break; else git rebase --abort || true; fi; sleep 5; done
