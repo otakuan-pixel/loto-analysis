@@ -1,11 +1,12 @@
 name: 抽せん後：取得・答え合わせ・次回の買い目
 
 on:
+  # 毎日2回、両方のゲームを処理する。GitHub の定期実行は遅れたり飛ばされたりする
+  # （2026-12-07 の回は約13時間遅れた）ので、曜日でゲームを決めず、取りこぼしを次の実行で拾う。
+  # 新しい結果が無く、買い目も変わらなければコミットしない。
   schedule:
-    - cron: "40 11 * * 1,4"   # 月・木 20:40 JST（ロト6）
-    - cron: "40 14 * * 1,4"   # 月・木 23:40 JST（当せん金の公表が遅れたときの取り直し）
-    - cron: "40 11 * * 5"     # 金 20:40 JST（ロト7）
-    - cron: "40 14 * * 5"     # 金 23:40 JST
+    - cron: "40 11 * * *"   # 20:40 JST（ロト6 月・木、ロト7 金 の抽せん後）
+    - cron: "40 14 * * *"   # 23:40 JST（当せん金の公表が遅れたときの取り直し）
   workflow_dispatch:
     inputs:
       game:
@@ -38,12 +39,7 @@ jobs:
       - run: pip install --quiet -r requirements.txt
       - name: 対象のゲーム
         id: g
-        run: |
-          G="${{ inputs.game }}"
-          if [ -z "$G" ]; then
-            if [ "$(date +%u)" = "5" ]; then G=loto7; else G=loto6; fi
-          fi
-          echo "game=$G" >> "$GITHUB_OUTPUT"
+        run: echo "game=${{ inputs.game || 'all' }}" >> "$GITHUB_OUTPUT"
       - name: 当選番号・当せん金を取得
         run: python -m loto fetch --game ${{ steps.g.outputs.game }}
       - name: 答え合わせ

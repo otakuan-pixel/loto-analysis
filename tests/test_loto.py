@@ -245,6 +245,22 @@ def test_settle(tmp_path):
     assert "1等 1口" in md
 
 
+def test_sales_close_and_merge_picks():
+    from loto.__main__ import merge_picks, sales_closed
+    jst = lambda s: pd.Timestamp(s, tz="Asia/Tokyo")
+    assert not sales_closed("2026-12-10", jst("2026-12-10 18:29"))
+    assert sales_closed("2026-12-10", jst("2026-12-10 18:30"))
+    assert sales_closed("2026-12-10", pd.Timestamp("2026-12-10 09:31", tz="UTC"))  # 18:31 JST
+    row = lambda d, n, t: {"draw": d, "date": "x", "kind": "ev", "no": 1, "numbers": n, "ev": 0.5, "made_at": t}
+    old = pd.DataFrame([row(1, "01 02 03 04 05 06", "a"), row(2, "07 08 09 10 11 12", "b")])
+    same = merge_picks(old, pd.DataFrame([row(2, "07 08 09 10 11 12", "c")]), 2)
+    assert same["made_at"].tolist() == ["a", "b"]  # 同じ買い目なら作成時刻を残す
+    diff = merge_picks(old, pd.DataFrame([row(2, "13 14 15 16 17 18", "c")]), 2)
+    assert diff["made_at"].tolist() == ["a", "c"] and len(diff) == 2
+    new = merge_picks(old, pd.DataFrame([row(3, "19 20 21 22 23 24", "d")]), 3)
+    assert new["draw"].tolist() == [1, 2, 3]
+
+
 # ───────── 取得（実データの一部） ─────────
 def test_parse_thekyo_fixtures():
     from pathlib import Path

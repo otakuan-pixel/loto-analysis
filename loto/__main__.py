@@ -122,13 +122,38 @@ def _load_json(p: Path):
     return json.loads(p.read_text()) if p.exists() else None
 
 
-def cmd_predict(g: Game, a, df=None, root=None):
+SALES_CLOSE = "18:30"  # 抽せん日の販売締切（日本時間）
+
+
+def sales_closed(draw_date: str, now: pd.Timestamp | None = None) -> bool:
+    """その回の販売締切（抽せん日 18:30 JST）を過ぎたか"""
+    now = now if now is not None else pd.Timestamp.now(tz="Asia/Tokyo")
+    return now >= pd.Timestamp(f"{draw_date} {SALES_CLOSE}", tz="Asia/Tokyo")
+
+
+def merge_picks(old: pd.DataFrame, new: pd.DataFrame, draw: int) -> pd.DataFrame:
+    """picks.csv の draw 回の行を new で置き換える。買い目が同じなら元の行（作成時刻）を残す"""
+    if len(old) and (old["draw"] == draw).any():
+        key = lambda t: sorted(zip(t["kind"], t["no"].astype(int), t["numbers"].astype(str)))
+        if key(old[old["draw"] == draw]) == key(new):
+            return old
+        old = old[old["draw"] != draw]
+    return pd.concat([old, new], ignore_index=True)
+
+
+def cmd_predict(g: Game, a, df=None, root=None, check_close: bool = True):
     from . import ev
     from .popularity import PopModel, fit
     from .predict import make
     from .report import next_md
     df = df if df is not None else D.load(g)
     rd = _rdir(g, root)
+    nxt_draw = int(df["draw"].iloc[-1]) + 1
+    nxt_date = g.next_draw_date(pd.to_datetime(df["date"].iloc[-1]).date()).isoformat()
+    if check_close and sales_closed(nxt_date):
+        # 抽せんが済んだのに結果をまだ取れていない回。締切後に買い目を作る（作り直す）と答え合わせが公正でなくなる
+        print(f"{g.name}: 第{nxt_draw}回（{nxt_date}）は販売締切 {SALES_CLOSE} を過ぎている → 買い目は作らない（結果の取得待ち）")
+        return None
     t0 = time.time()
     dfs = df.dropna(subset=["sales"])
     pop = fit(g, dfs.reset_index(drop=True)) if len(dfs) else None
@@ -148,9 +173,7 @@ def cmd_predict(g: Game, a, df=None, root=None):
                          "ev": round(float(r["ev"]), 5), "made_at": pd.Timestamp.now(tz="Asia/Tokyo").strftime("%Y-%m-%d %H:%M")})
     picks = rd / "picks.csv"
     old = pd.read_csv(picks) if picks.exists() else pd.DataFrame()
-    if len(old):
-        old = old[old["draw"] != ctx.draw]
-    pd.concat([old, pd.DataFrame(rows)], ignore_index=True).to_csv(picks, index=False)
+    merge_picks(old, pd.DataFrame(rows), ctx.draw).to_csv(picks, index=False)
     print(f"{g.name}: 第{ctx.draw}回（{ctx.date}）の買い目 {len(rows)}口（{time.time() - t0:.0f}秒）→ {rd / 'next.md'}")
     print(md.split("## 推奨")[0])
     return pred
@@ -185,7 +208,7 @@ def cmd_demo(_g, a):
         df = simulate_history(g, 900 if g.key == "loto6" else 500, seed=1)
         print(f"== {g.name}（合成データ {len(df)}回）")
         cmd_research(g, a, df, root)
-        cmd_predict(g, a, df, root)
+        cmd_predict(g, a, df, root, check_close=False)
 
 
 def main(argv=None) -> None:
