@@ -28,7 +28,7 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
-      - run: pip install --quiet -r requirements.txt
+      - run: pip install --quiet -r requirements.txt pytest
       - run: python -m pytest -q
       - run: python -m loto fetch
       - run: python -m loto settle
